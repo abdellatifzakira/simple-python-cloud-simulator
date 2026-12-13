@@ -1,4 +1,4 @@
-# Multiagent Cloud Scheduler
+# simple-python-cloud-simulator
 
 ## Overview
 
