@@ -54,24 +54,41 @@ class NetworkManager:
         self.data_packets = {k: v for k, v in sorted(self.data_packets.items(), key=lambda item: item[1][1])}
         
     def distribute_data_payloads(self, t, time_step):
-        if not self.routes:
-            raise ValueError("Routes was not properly initialized !")
-
-        effective_bandwidth = {key : value*time_step for key, value in self.bandwidth.items()}
-        # each route is the form {(parent, child) : [data, time, status]}
-        for channel in self.routes.keys(): # channel : server 1 -> server 2
-            data = self.routes[channel]
-            if data:
-                competition = len(data)
-                assert competition > 0
-                fair_share = round(effective_bandwidth[channel]/competition, ndigits= 3)
-                for tr in data :
-                    for key, transmission in tr.items():
-                        transfer = min(transmission[0], fair_share)
+            """
+            Move data over every directed channel for one tick.
+    
+            Bandwidth of a channel is shared max-min fairly between its active flows:
+            each flow is offered an equal share; a flow that needs less than its share
+            frees the remainder for the others (the previous version rounded the
+            share to 3 decimals and let the unused part of a share go to waste).
+            """
+            if not self.routes:
+                raise ValueError("Routes was not properly initialized !")
+    
+            for channel, flows in self.routes.items():
+                if not flows:
+                    continue
+    
+                budget = self.bandwidth[channel] * time_step
+                # flows: list of {(parent, child): [remaining data, time, status]}
+                items = [(key, tr) for flow in flows for key, tr in flow.items()]
+                pending = [(key, tr) for key, tr in items if tr[0] > 0]
+    
+                while pending and budget > 1e-12:
+                    share = budget / len(pending)
+                    still_pending = []
+                    for key, tr in pending:
+                        transfer = min(tr[0], share)
                         key[1].server.receive_data(key, transfer)
-                        transmission[0] -= transfer
-
-                data = [{key : value} for tr in data for key, value in tr.items()  if value[0] > 0]
-                self.routes[channel] = data
-
-        
+                        tr[0] -= transfer
+                        budget -= transfer
+                        if tr[0] > 1e-12:
+                            still_pending.append((key, tr))
+                        else:
+                            tr[0] = 0.0
+                    if len(still_pending) == len(pending):
+                        break  # every flow used its full share: the budget is spent
+                    pending = still_pending
+    
+                self.routes[channel] = [{key: tr} for key, tr in items if tr[0] > 0]
+    

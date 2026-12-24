@@ -83,6 +83,7 @@ class CloudEnv(gym.Env):
 
         self._decision_tasks = []
         self._decision_actions = None
+        self._decision_rewards = None
         
         self.reward_history = []
         
@@ -180,6 +181,7 @@ class CloudEnv(gym.Env):
         self.current_batch = []
         self._decision_tasks = []
         self._decision_actions = None
+        self._decision_rewards = None
 
         self.metrics_manager.initialize()
         self.ready_tasks = (
@@ -215,6 +217,18 @@ class CloudEnv(gym.Env):
             if all(task.status == 1 for task in self.current_batch):
                 self._decision_tasks = list(self.current_batch)
                 self._decision_actions = action[: self.batch_size].copy()
+
+                # The reward of a placement is evaluated NOW, on the committed
+                # load (running + already queued CPU) that the decision sees. It
+                # cannot be evaluated after the time skip: by then the tasks may
+                # still be waiting in a queue (data / VM room) or may even have
+                # finished, so the state would no longer reflect the decision.
+                self._decision_rewards = (
+                    self.metrics_manager.compute_reward(
+                        self._decision_actions[: len(self._decision_tasks)],
+                        tasks=self._decision_tasks,
+                    )
+                )
 
                 for index, task in enumerate(self.current_batch):
                     server_id = int(self._decision_actions[index])
@@ -323,12 +337,16 @@ class CloudEnv(gym.Env):
                 self.current_batch
             )
 
-        reward = (
-            self.metrics_manager.compute_reward(
-                action,
-                tasks=tasks,
+        stored = self._decision_rewards
+        if stored is not None and len(stored) == len(action):
+            reward = stored
+        else:
+            reward = (
+                self.metrics_manager.compute_reward(
+                    action,
+                    tasks=tasks,
+                )
             )
-        )
 
         self.reward_buffer.append(
             float(np.mean(reward))

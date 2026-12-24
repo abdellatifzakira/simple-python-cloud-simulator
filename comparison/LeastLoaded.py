@@ -146,13 +146,23 @@ class LeastLoadedScheduler(Scheduler):
         
         
     def assign_tasks(self, ready_tasks, t):
-        self.sort_tasks(ready_tasks=ready_tasks,  current_time=t)
-        for task in ready_tasks :
-            assert all(parent.status == 0 for parent in task.parents),(
-                            f"DAG violation: Task {task.id} scheduled "
-                            "before all parents finished"
+            self.sort_tasks(ready_tasks=ready_tasks,  current_time=t)
+            for task in ready_tasks :
+                assert all(parent.status == 0 for parent in task.parents),(
+                                f"DAG violation: Task {task.id} scheduled "
+                                "before all parents finished"
+                            )
+                server = self.get_least_busy_server()
+                if not server.first_check(task):
+                    # the least busy server can never host this task: fall back to the
+                    # least busy server that can (previously it was queued forever).
+                    feasible = [s for s in self.server_farm.servers.values()
+                                if s.first_check(task)]
+                    if not feasible:
+                        raise ValueError(
+                            f"Task {task.id} of job {task.job_id} does not fit on any server"
                         )
-            server = self.get_least_busy_server()
-            server.add_task_to_queue(task, t)
-
+                    server = min(feasible, key=lambda s: s.virtual_cpu_efficiency())
+                server.add_task_to_queue(task, t)
+    
 

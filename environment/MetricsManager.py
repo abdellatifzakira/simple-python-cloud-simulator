@@ -28,12 +28,23 @@ class MetricsManager:
         )
 
         self.results = {}
+        self._reset_incremental()
+
+    def _reset_incremental(self):
+        """Running totals that make collect_data O(1) per tick (they used to be
+        recomputed from scratch over all jobs/tasks every tick)."""
+        self._folded = 0            # finished jobs already folded into the totals
+        self._sla_count = 0
+        self._ct_sum = 0.0
+        self._latency_done = 0.0    # network latency of finished jobs (final values)
+        self._cum_transfer = 0.0
 
     def set_name(self, name):
         self.results["NAME"] = name
 
     def initialize(self):
         self.results = {}
+        self._reset_incremental()
 
         self.results["NAME"] = None
         self.results["TIMELINE"] = []
@@ -150,6 +161,25 @@ class MetricsManager:
 
         return float(data_transfer)
 
+    def _fold_finished_jobs(self):
+        """Fold newly finished jobs into the running totals (their values are final)."""
+        finished = self.finished_jobs
+        while self._folded < len(finished):
+            job = finished[self._folded]
+            completion = job.end_time - job.time_arrived
+            self._ct_sum += completion
+            if completion > job.sla_limit:
+                self._sla_count += 1
+            for task in job.tasks.values():
+                if (
+                    task.time_data_arrival is not None
+                    and task.start_time is not None
+                ):
+                    self._latency_done += (
+                        task.time_data_arrival - task.start_time
+                    )
+            self._folded += 1
+
     def collect_data(self, job_manager, t):
         self.finished_jobs = (
             job_manager.finished_jobs
@@ -159,87 +189,81 @@ class MetricsManager:
             job_manager.running_tasks
         )
 
-        self.results["TIMELINE"].append(t)
+        results = self.results
+        results["TIMELINE"].append(t)
 
+        cpu_now = []
         for server in (
             self.server_farm.servers.values()
         ):
-            self.results["CPU"][server].append(
-                server.virtual_cpu_efficiency()
-            )
+            efficiency = server.virtual_cpu_efficiency()
+            cpu_now.append(efficiency)
+            results["CPU"][server].append(efficiency)
 
-            self.results["CPU_GLOBAL"][
-                server
-            ].append(
+            results["CPU_GLOBAL"][server].append(
                 server.cpu_utilization()
             )
 
-            self.results["RAM"][server].append(
+            results["RAM"][server].append(
                 server.ram_utilization()
             )
 
-            self.results["STORAGE"][
-                server
-            ].append(
+            results["STORAGE"][server].append(
                 server.storage_utilization()
             )
 
-            self.results["QUEUE_LENGTH"][
-                server
-            ].append(
+            results["QUEUE_LENGTH"][server].append(
                 len(server.task_queue)
             )
 
-        self.results["POWER_PRICE"].append(
-            self.server_farm.get_power_price()
-        )
-
-        self.results["POWER"].append(
-            self.server_farm.get_power()
+        # one evaluation of the power model per server and tick
+        # (get_power_price() == get_power() * power_price)
+        power = self.server_farm.get_power()
+        results["POWER"].append(power)
+        results["POWER_PRICE"].append(
+            power * self.server_farm.power_price
         )
 
         transfer = self.monitor_data_transfer()
+        results["DATA_TRANSFER"].append(transfer)
+        self._cum_transfer += transfer
+        results["CUM_DATA_TRANSFER"].append(self._cum_transfer)
 
-        self.results["DATA_TRANSFER"].append(
-            transfer
+        # ---- job level metrics (incremental)
+        self._fold_finished_jobs()
+
+        results["SLA"].append(self._sla_count)
+
+        results["JOB_MEAN_COMPLETION_TIME"].append(
+            self._ct_sum / self._folded if self._folded else 0.0
         )
 
-        self.results["CUM_DATA_TRANSFER"] = (
-            np.cumsum(
-                self.results["DATA_TRANSFER"]
-            )
+        sla = results["SLA"]
+        results["SLA_VAR"].append(
+            0 if len(sla) == 1 else sla[-1] - sla[-2]
         )
 
-        self.results["SLA"].append(
-            self.get_sla_violation_rate()
+        results["CPU_STD"].append(
+            float(np.std(cpu_now))
         )
 
-        self.results[
-            "JOB_MEAN_COMPLETION_TIME"
-        ].append(
-            self.get_mean_completion_time()
+        # tasks of unfinished jobs can still change; finished ones are folded
+        active_latency = 0.0
+        for job in job_manager.arrived_jobs:
+            for task in job.tasks.values():
+                if (
+                    task.time_data_arrival is not None
+                    and task.start_time is not None
+                ):
+                    active_latency += (
+                        task.time_data_arrival - task.start_time
+                    )
+        results["NETWORK_LATENCY"].append(
+            self._latency_done + active_latency
         )
 
-        if self.results["SLA"]:
-            self.results["SLA_VAR"] = np.diff(
-                self.results["SLA"],
-                prepend=self.results["SLA"][0],
-            )
-
-        current_cpu = [
-            self.results["CPU"][s][-1]
-            for s in self.results["CPU"]
-        ]
-
-        self.results["CPU_STD"].append(
-            float(np.std(current_cpu))
-        )
-
-        self.results["NETWORK_LATENCY"].append(
-            self.get_network_latency()
-        )
         if len(self.finished_jobs)>0:
-            self.results['FINAL_SLA'] = max(self.results['SLA'])/len(self.finished_jobs)
+            results['FINAL_SLA'] = self._sla_count/len(self.finished_jobs)
 
     def print_experience_summary(self):
         if not self.finished_jobs:
@@ -632,18 +656,22 @@ class MetricsManager:
             for s in self.server_farm.servers.values()
         }
 
+        # Compute rate one additional task can expect on this server: the VMs share
+        # their speed equally between the tasks they run (Vm.time_step_tasks), so
+        # it is the server's total VM speed divided by the number of tasks already
+        # competing for it (hosted + queued) plus the new one. (This used to divide
+        # by the sum of task.cpu, i.e. by a cpu-weighted share model that the
+        # simulator does not implement.)
         state["EFFECTIVE_COMPUTE"] = {
             s.id:
-                state["COMPUTE_POWER"][s.id]
-                / max(
-                    sum(
-                        task.cpu
-                        for task in s.hosted_tasks.keys()
-                    ),
-                    1.0,
-                )
+                sum(vm.compute_power for vm in s.vms.values())
+                / (len(s.hosted_tasks) + len(s.task_queue) + 1)
             for s in self.server_farm.servers.values()
         }
+
+        # CPU already imposed on each server: reserved by running tasks plus
+        # reserved by tasks that were assigned to it and are still queued.
+        state["COMMITTED_LOAD"] = self.get_committed_loads()
 
         state["CPU"] = {
             s.id: self.results["CPU"][s]
@@ -702,11 +730,51 @@ class MetricsManager:
 
         return state
 
+    def get_committed_loads(self):
+        """
+        {server id: (CPU reserved by running tasks + CPU reserved by queued tasks)
+                    / virtual CPU capacity}
+
+        A task that has been assigned to a server but is still waiting in its
+        queue (for data, or for a VM with room) is already load that server is
+        going to carry, so it is counted here even though `used_cpu` does not
+        include it yet.
+        """
+        loads = {}
+        for server in self.server_farm.servers.values():
+            capacity = max(float(server.c_cpu * server.virtualization_level), 1e-6)
+            used = sum(vm.used_cpu for vm in server.vms.values())
+            queued = sum(task.cpu for task in server.task_queue)
+            loads[server.id] = (used + queued) / capacity
+        return loads
+
     def compute_reward(
         self,
         action,
         tasks=None
     ):
+        """
+        Load-balancing reward (target metric: CPU_STD, the standard deviation of
+        the servers' CPU efficiency).
+
+        It must be evaluated at DECISION time, before the chosen tasks are put in
+        the servers' queues (CloudEnv.step does this). For each task, in batch
+        order, the reward is the marginal change of the dispersion of the
+        *committed* server loads caused by that placement:
+
+            reward_i = -(std(L after task i) - std(L before task i)) / (cpu_i / mean capacity)
+
+        - Committed load includes what is already queued, so the reward does not
+          depend on whether a task starts executing immediately or waits in a
+          queue (tasks waiting for data or for VM room are not mistaken for
+          "free" servers, nor penalised just because they are not running yet).
+        - Tasks of the same batch see the placements made before them, so sending a
+          whole batch to the same server is penalised.
+        - Dividing by the task's relative size makes the value ~[-1, 1] whatever
+          the task or the infrastructure scale.
+        Placements that cannot be honoured (unknown server, task larger than any VM
+        of the server) get -1.
+        """
         action = np.asarray(
             action,
             dtype=np.int64,
@@ -724,187 +792,52 @@ class MetricsManager:
         )
 
         servers = self.server_farm.servers
+        server_ids = list(servers.keys())
+        position = {sid: i for i, sid in enumerate(server_ids)}
+
+        capacities = np.asarray(
+            [
+                max(float(servers[sid].c_cpu * servers[sid].virtualization_level), 1e-6)
+                for sid in server_ids
+            ],
+            dtype=np.float64,
+        )
+        committed = self.get_committed_loads()
+        loads = np.asarray(
+            [committed[sid] for sid in server_ids],
+            dtype=np.float64,
+        )
+        mean_capacity = float(capacities.mean())
 
         for index, server_id in enumerate(action):
             if server_id not in servers:
                 rewards[index] = -1.0
                 continue
-            try :
-                task = tasks[index]
-
-                server = servers[server_id]
-
-                capacity_cpu = max(
-                    float(
-                        server.c_cpu
-                        * server.virtualization_level
-                    ),
-                    1e-6,
-                )
-
-                capacity_ram = max(
-                    float(
-                        server.c_ram
-                        * server.virtualization_level
-                    ),
-                    1e-6,
-                )
-
-                available_cpu = max(
-                    float(
-                        sum(
-                            vm.cpu - vm.used_cpu
-                            for vm in server.vms.values()
-                        )
-                    ),
-                    0.0,
-                )
-
-                available_ram = max(
-                    float(
-                        sum(
-                            vm.ram - vm.used_ram
-                            for vm in server.vms.values()
-                        )
-                    ),
-                    0.0,
-                )
-
-                task_cpu = max(
-                    float(task.cpu),
-                    1e-6,
-                )
-
-                task_ram = max(
-                    float(task.ram),
-                    1e-6,
-                )
-
-                cpu_fit = min(
-                    available_cpu / task_cpu,
-                    1.0,
-                )
-
-                ram_fit = min(
-                    available_ram / task_ram,
-                    1.0,
-                )
-
-                if (
-                    available_cpu < task_cpu
-                    or available_ram < task_ram
-                ):
-                    rewards[index] = -1.0
-                    continue
-
-                projected_queue = (
-                    sum(
-                        queued.cpu
-                        for queued in server.task_queue
-                    )
-                    + task_cpu
-                ) / capacity_cpu
-
-                projected_utilization = min(
-                    1.0,
-                    1.0
-                    - (
-                        available_cpu
-                        - task_cpu
-                    )
-                    / capacity_cpu,
-                )
-
-                current_power = float(
-                    server.get_power_consumption()
-                )
-
-                max_power = max(
-                    float(
-                        server.get_max_power_consumption()
-                    ),
-                    1e-6,
-                )
-
-                power_ratio = np.clip(
-                    current_power / max_power,
-                    0.0,
-                    1.0,
-                )
-
-                effective_compute = max(
-                    float(
-                        self.get_state_dict()[
-                            "EFFECTIVE_COMPUTE"
-                        ][server_id]
-                    ),
-                    1e-9,
-                )
-
-                instruction_scale = max(
-                    float(
-                        getattr(
-                            task,
-                            "num_instructions",
-                            1.0,
-                        )
-                    ),
-                    1.0,
-                )
-
-                expected_load = (
-                    instruction_scale
-                    / effective_compute
-                )
-
-                relative_load = np.tanh(
-                    expected_load / 10.0
-                )
-
-                balance_penalty = (
-                    abs(
-                        projected_utilization
-                        - np.mean(
-                            [
-                                (
-                                    1.0
-                                    - sum(
-                                        vm.cpu
-                                        - vm.used_cpu
-                                        for vm in s.vms.values()
-                                    )
-                                    / max(
-                                        float(
-                                            s.c_cpu
-                                            * s.virtualization_level
-                                        ),
-                                        1e-6,
-                                    )
-                                )
-                                for s in servers.values()
-                            ]
-                        )
-                    )
-                )
-                
-
-
-                reward = (
-                    - 0.05 * projected_queue
-                    - 0.15 * power_ratio
-                    - 0.2 * relative_load
-                    - 0.35 * balance_penalty
-                )
-
-                rewards[index] = float(
-                    np.clip(
-                        reward,
-                        -2.0,
-                        2.0,
-                    )
-                )
-            except IndexError:
+            if index >= len(tasks):
                 rewards[index] = 0.0
+                continue
+
+            task = tasks[index]
+            server = servers[server_id]
+
+            if not server.first_check(task):
+                rewards[index] = -1.0
+                continue
+
+            j = position[server_id]
+            before = float(np.std(loads))
+            loads[j] += float(task.cpu) / capacities[j]
+            after = float(np.std(loads))
+
+            unit = max(float(task.cpu) / mean_capacity, 1e-9)
+
+            rewards[index] = float(
+                np.clip(
+                    -(after - before) / unit,
+                    -1.0,
+                    1.0,
+                )
+            )
 
         return rewards
 

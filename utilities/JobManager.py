@@ -17,15 +17,18 @@ class JobManager:
     
     
     def get_remaining_tasks(self):
-        all_tasks = len([tsk for job in self.jobs for tsk in job.tsk.values()])
-        finished_tasks = len([tsk for job in self.finished_jobs for tsk in job.tsk.values()])
-        return 
+        """Number of tasks (of the whole workload) that are not finished yet."""
+        all_tasks = sum(len(job.tasks) for job in self.jobs)
+        finished_tasks = sum(len(job.tasks) for job in self.finished_jobs)
+        return all_tasks - finished_tasks
 
 
 
     def update_arrival_jobs(self, t):
         out_jobs = []
-        while self.jobs[self.index] and self.jobs[self.index].time_arrived <= t and self.workload:
+        while (self.workload
+               and self.index < len(self.jobs)
+               and self.jobs[self.index].time_arrived <= t):
                 self.jobs[self.index].counted = True
                 out_jobs.append(self.jobs[self.index])
                 self.workload_size -= 1
@@ -39,20 +42,20 @@ class JobManager:
 
 
 
-
-
     def update_ready_tasks(self):
 
         ready_task = [
             task for task in self.ready_tasks
             if task.status == 1   
         ]
+        known = set(map(id, ready_task))
 
         for job in self.arrived_jobs:
             for task in job.get_ready_tasks():
 
-                if task.status == 1 and task not in ready_task:
+                if task.status == 1 and id(task) not in known:
                     ready_task.append(task)
+                    known.add(id(task))
 
         ready_task.sort(key=lambda task: task.arrival_time)
 
@@ -101,6 +104,7 @@ class JobManager:
         
     
     def reset(self):
+        self.index = 0
         self.workload_size = len(self.jobs)
         self.workload = True
         self.arrived_jobs = []
@@ -110,7 +114,7 @@ class JobManager:
         self.finished_jobs = []
         for job in self.jobs :
             job.end_time = None
-            job.sla_violated = None,
+            job.sla_violated = None
             job.counted = False
             job.success = False
             for task in job.tasks.values() :

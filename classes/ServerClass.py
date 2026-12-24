@@ -58,6 +58,10 @@ class Server:
         self.outgoing_data = {}
         self.received_data = {}
         self.saved_data = {}
+        # insertion-ordered index (dict used as an ordered set) of saved_data keys
+        # that may still have to be sent; keeps send_data/has_data O(pending)
+        # instead of O(everything ever saved).
+        self._unsent = {}
         
         self.network_enabled = None
         self.index = 0
@@ -85,31 +89,45 @@ class Server:
         for child in task.children :
             # (sender, receiver) : [sent data, time, status: 0 -> pending, 1 -> sent]
             self.saved_data[(task, child)] = [child.parent_weights[task], t, 0]
-        
-    
+            self._unsent[(task, child)] = None
+
+    def _ready_payload_keys(self):
+        """
+        Keys of saved payloads whose receiver has been placed on ANOTHER server.
+        Payloads whose receiver runs on this very server never need the network
+        and are dropped from the index (they stay in saved_data, where
+        check_data_availability reads them as local data).
+        """
+        ready = []
+        for key in list(self._unsent):
+            value = self.saved_data.get(key)
+            if value is None or value[2] != 0:
+                del self._unsent[key]
+                continue
+            child_server = key[1].server
+            if child_server is None:
+                continue
+            if child_server is key[0].server:
+                del self._unsent[key]
+                continue
+            ready.append(key)
+        return ready
+
     def send_data(self):
-        ready_payloads = {key: value for key, value in self.saved_data.items() if value[2] == 0 and
-                          key[1].server is not None and
-                          key[1].server != key[0].server }
-        
+        ready_payloads = {key: self.saved_data[key] for key in self._ready_payload_keys()}
+
         for k, v in ready_payloads.items() :
             self.outgoing_data[k] = v
             self.saved_data.pop(k)
-        
-        if ready_payloads:
-            for value in ready_payloads.values():
-                value[2] = 1 # changing the status
-        return ready_payloads
-    
-    
-    def has_data(self):
-        ready_payloads = {key: value for key, value in self.saved_data.items() if value[2] == 0 and
-                          key[1].server is not None and
-                          key[1].server != key[0].server}
-        return ready_payloads != {}
+            del self._unsent[k]
 
-        
-    
+        for value in ready_payloads.values():
+            value[2] = 1 # changing the status
+        return ready_payloads
+
+    def has_data(self):
+        return len(self._ready_payload_keys()) > 0
+
     def check_data_availability(self, task):
         epsilon = 1e-3 # less than 1 mb error
         if not self.network_enabled:
@@ -155,30 +173,27 @@ class Server:
         self.vm_id_list = list(self.vms.keys()) 
     
     def roundrobin(self, task):
+        """
+        Next-fit round robin over the VMs of this server.
+
+        Starting at the rotating pointer, the task goes to the first VM that can
+        admit it, and the pointer then moves just past that VM. The previous
+        version (a) fell back to "first fit from VM 0" whenever the queue held a
+        single task, and (b) left the pointer on a full VM so that every later
+        task waited even though other VMs had room. Both made the behaviour
+        depend on the load level rather than on the policy.
+        """
         if not self.vm_id_list:
             return False
-        # for single queued tasks run first fit to prevent infinite loops,
-        # after poping the task out the queue is empty,
-        # to be fixed later...
-        if len(self.task_queue) <= 0:
-            for vm in self.vms.values():
-                if vm.check_req_constraint(task):
-                    if vm.host_task(task):
-                        self.hosted_tasks[task] = vm
-                        task.server = self
-                        task.vm = vm
-                        return True
-                
-        # for multiple tasks run roundrobin
-        target_vm_id = self.vm_id_list[self.index]
-        vm = self.vms[target_vm_id]
-        
-        if vm.check_req_constraint(task):
-            if vm.host_task(task):
+        n = len(self.vm_id_list)
+        for offset in range(n):
+            position = (self.index + offset) % n
+            vm = self.vms[self.vm_id_list[position]]
+            if vm.check_req_constraint(task) and vm.host_task(task):
                 self.hosted_tasks[task] = vm
                 task.server = self
                 task.vm = vm
-                self.index = (self.index + 1) % len(self.vm_id_list)
+                self.index = (position + 1) % n
                 return True
         return False
 
@@ -199,60 +214,42 @@ class Server:
         return False
     
     
+    @staticmethod
+    def _ps_mean_finish_time(vm, new_task):
+        """
+        Mean finish time (from now) of the tasks on `vm` plus `new_task`, under the
+        equal-share processor sharing that Vm.time_step_tasks actually implements
+        (task.cpu does NOT weight the share) and assuming no further arrivals.
+        """
+        if vm.compute_power <= 0:
+            raise ValueError("0 compute power detected ")
+        work = sorted(
+            [t.remaining_instructions for t in vm.hosted_task.keys()]
+            + [new_task.remaining_instructions]
+        )
+        n = len(work)
+        clock = 0.0
+        previous = 0.0
+        total = 0.0
+        for i, w in enumerate(work):
+            clock += (w - previous) * (n - i) / vm.compute_power
+            previous = w
+            total += clock
+        return total / n
+
     def fastest_vm(self, task):
-        # for single queued tasks run first fit to prevent infinite loops
-        if len(self.task_queue) == 1:
-            for vm in self.vms.values():
-                if vm.check_req_constraint(task):
-                    if vm.host_task(task):
-                        self.hosted_tasks[task] = vm
-                        task.server = self
-                        task.vm = vm
-                        return True
-        def get_expected_latency(vm, new_task = task):
-            vm = vm[1]
-
-            tasks = list(vm.hosted_task.keys()) + [new_task]
-
-            total_cpu = sum(
-                t.cpu for t in tasks
-            )
-
-            finish_times = []
-
-            for t in tasks:
-
-                share = t.cpu / total_cpu
-
-                effective_power = (
-                    vm.compute_power * share
-                )
-                
-                if effective_power <= 0 :
-                    raise ValueError("0 compute power detected ")
-
-                finish_times.append(
-                    t.remaining_instructions / effective_power
-                )
-
-            return sum(finish_times)/len(finish_times)
-        
-        vms = sorted(
-                    self.vms.items(),
-                    key=get_expected_latency,
-                    reverse=False
-                    )
-        
-        for id, vm in vms :
-            if vm.check_req_constraint(task):
-                if vm.host_task(task):
-                    self.hosted_tasks[task] = vm
-                    task.vm = vm
-                    return True
+        feasible = [vm for vm in self.vms.values() if vm.check_req_constraint(task)]
+        if not feasible:
+            return False
+        # min() keeps the first minimum -> deterministic tie-break by VM order
+        vm = min(feasible, key=lambda v: self._ps_mean_finish_time(v, task))
+        if vm.host_task(task):
+            self.hosted_tasks[task] = vm
+            task.server = self
+            task.vm = vm
+            return True
         return False
-            
-        
-        
+
     def execute_tasks(self, t):
         if not self.task_queue:
             return
@@ -303,7 +300,7 @@ class Server:
         return sum(vm.used_cpu for vm in self.vms.values())/self.c_cpu
     
     def virtual_cpu_efficiency(self):
-        usage = np.sum(vm.used_cpu for vm in self.vms.values())/self.virtual_capacity
+        usage = sum(vm.used_cpu for vm in self.vms.values())/self.virtual_capacity
         self.peak_cpu = max(self.peak_cpu, usage)
         return usage
 
@@ -357,7 +354,7 @@ class Server:
     
     def time_step_vm(self, _t, time_step):
         for vm in self.vms.values():
-            if vm.hosted_task is not {}:
+            if vm.hosted_task:
                 vm.time_step_tasks(_t, time_step)
     
     def get_max_power_consumption(self):
