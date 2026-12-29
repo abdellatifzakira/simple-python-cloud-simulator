@@ -177,7 +177,7 @@ def _print_summary(summary):
 def generate_test_workload(seed):
     return generate_workload(
         seed=seed,
-        num_jobs=[100, 100, 100],
+        num_jobs=[500, 300, 50],
         mean_job_gap=[0.1, 0.05, 0.01],
         num_tasks_per_job=5,
         cpu_req_per_task=[12, 64],
@@ -221,7 +221,7 @@ server_farm = build_random_server_farms(
             4096.0,
             16384.0,
         ],
-        mode="EXECUTION_TIME",
+        mode="ROUNDROBIN",
         seed=infra_seed,
     )
 

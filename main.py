@@ -16,7 +16,7 @@ from classes.ServerFarmClass import build_random_server_farms
 
 
 
-infra_seed = 100
+infra_seed = 13
 training_seed = 24
 testing_seed = 1
 schedulers_seed = 42
@@ -81,7 +81,7 @@ jobs_test, _ = generate_workload(
                 cpu_req_per_task=[12, 64],
                 ram_req_per_task=[2, 32],
                 task_size=[32, 64],
-                edge_probability=0.25,
+                edge_probability=0.4,
                 instructions_per_task=[
                     250e5,
                     500e5,
@@ -131,7 +131,7 @@ exp = Experiment(
                 LeastLoadedScheduler(mode='CPU'),
                 RoundRobinScheduler(),
                 #DataLocalityAwareScheduler(mode='NAIVE'),
-                #DataLocalityAwareScheduler(mode='BALANCED'),
+                DataLocalityAwareScheduler(mode='BALANCED'),
                 #EnergyAwareScheduler(),
                 RandomAgent(seed=schedulers_seed)
                 
@@ -142,7 +142,7 @@ exp = Experiment(
             evaluation=jobs_test,
             episodes=300,
             batch_size=25,
-            clamp_results = True,
+            clamp_results = False,
             verbose = True
         )
 

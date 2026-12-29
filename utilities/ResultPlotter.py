@@ -205,6 +205,7 @@ def plot_time_metrics(
     fig.tight_layout(
         rect=[0, 0, 1, 0.96]
     )
+    plt.savefig("images/1st.png", dpi=300, bbox_inches="tight")
 
     plt.show()
 
@@ -325,6 +326,7 @@ def plot_performance_metrics(results_list):
     fig.tight_layout(
         rect=[0, 0, 1, 0.94]
     )
+    plt.savefig("images/2nd.png", dpi=300, bbox_inches="tight")
 
     plt.show()
 
@@ -433,6 +435,7 @@ def plot_sla_violations(results_list):
     )
 
     fig.tight_layout()
+    plt.savefig("images/3rd.png", dpi=300, bbox_inches="tight")
 
     plt.show()
 
@@ -590,6 +593,7 @@ def plot_cpu_efficiency(
     fig.tight_layout(
         rect=[0, 0, 1, 0.95]
     )
+    plt.savefig("images/4th.png", dpi=300, bbox_inches="tight")
 
     plt.show()
 

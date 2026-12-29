@@ -316,8 +316,8 @@ class Server:
             STORAGE = self.storage_utilization()
             return round(self.power_function(CPU, RAM, STORAGE) + self.static_power, ndigits=3)
     
-    def dynamic_power(self,cpu, ram, storage):
-        return  round((cpu**self.beta)*self.alpha , ndigits=3)
+    def dynamic_power(self,CPU, RAM, STORAGE):
+        return  round((CPU**self.beta)*self.alpha , ndigits=3)
             
     
     
@@ -358,7 +358,7 @@ class Server:
                 vm.time_step_tasks(_t, time_step)
     
     def get_max_power_consumption(self):
-        return self.power_function(cpu=1.0, ram= 1.0, storage=1.0)
+        return self.power_function(CPU=1.0, RAM= 1.0, STORAGE=1.0)
 
 
 if __name__ == "__main__" :
