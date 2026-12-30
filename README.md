@@ -36,11 +36,11 @@ The following figures show the scheduling results obtained with independent task
 
 All schedulers were evaluated using a workload of **850 tasks**, with exponentially distributed inter-arrival times.
 
-| Number of Tasks | Mean Inter-Arrival Time |
-|---:|---:|
-| 500 | 0.1 seconds |
-| 300 | 0.05 seconds |
-| 50 | 0.01 seconds |
+| Number of Jobs | Tasks per Job | Mean Inter-Arrival Time |
+|---:|---:|---:|
+| 500 | 5 | 0.1 seconds |
+| 300 | 5 | 0.05 seconds |
+| 50 | 5 | 0.01 seconds |
 
 These workloads provide different task arrival rates for evaluating the scheduling algorithms.
 
@@ -89,3 +89,27 @@ The reward is evaluated at decision time and uses **committed server loads**, in
 For tasks belonging to the same batch, placements are evaluated sequentially. Each placement updates the load state used to evaluate the next task.
 
 This makes the reward reflect the immediate impact of each scheduling decision on the overall CPU load balance.
+## Training and Reward
+
+Both agents were trained on workloads consisting of independent tasks (no dependencies). Each job contains **5 tasks**.
+
+The training workloads used the following configurations:
+
+| Number of Jobs | Tasks per Job | Mean Inter-Arrival Time |
+|---:|---:|---:|
+| 100 | 5 | 0.1 seconds |
+| 100 | 5 | 0.05 seconds |
+| 10 | 5 | 0.01 seconds |
+
+These configurations expose the agents to different job arrival rates, including burstier workloads.
+
+For testing, two larger workloads of **850 jobs each** were used:
+
+- **Interdependent tasks:** Tasks have dependencies, affecting the number of ready tasks available at each time step.
+- **Independent tasks:** Tasks have no dependencies.
+
+This provides two testing scenarios to examine how the agents handle different batch sizes and task availability patterns, particularly when task dependencies influence the number of ready tasks.
+
+The reward curves obtained during training are shown below:
+
+![Training reward curves](images/reward.png)
