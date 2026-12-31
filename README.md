@@ -63,18 +63,23 @@ The objective is to minimize the dispersion of CPU loads, encouraging a more bal
 
 The reward for each task is calculated as:
 
-\[
-r_i = -\frac{\sigma_{\text{after}}-\sigma_{\text{before}}}
-{\max(cpu_i/\overline{C},\epsilon)}
-\]
+The reward for each task is calculated as:
+
+The reward for each task is calculated as:
+
+```math
+r_i = -\frac{\sigma_{\text{after}} - \sigma_{\text{before}}}{\max(cpu_i / \overline{C}, \epsilon)}
+```
 
 Where:
 
-- \(\sigma_{\text{before}}\): Standard deviation of server loads before placing the task.
-- \(\sigma_{\text{after}}\): Standard deviation after the placement.
-- \(cpu_i\): CPU requirement of the task.
-- \(\overline{C}\): Mean CPU capacity across the servers.
-- \(\epsilon\): Small positive value preventing division by zero.
+- \$`\(\sigma_{\text{before}}\)`$: Standard deviation of server loads before placing the task.
+- $`\(\sigma_{\text{after}}\)`$: Standard deviation after the placement.
+- $`cpu_i`$: CPU requirement of the task.
+- $`\(\overline{C}\)`$: Mean CPU capacity across the servers.
+- $`\(\epsilon\)`$: Small positive value preventing division by zero.
+
+
 
 **How it works:**
 
