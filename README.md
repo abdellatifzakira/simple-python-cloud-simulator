@@ -17,15 +17,14 @@ A native Python simulation and benchmarking framework for studying cloud and clo
 
 At simulation time $t_k = k\Delta t$, a step executes the following sequence:
 
-1. Execute tasks on every server.
-2. Update pending queues.
-3. Update running tasks.
-4. Update completed jobs.
-5. Update server-farm state.
-6. Process network packets (if `network_overhead_enabled=True`).
-7. Increment simulation time.
-8. Process job arrivals.
-9. Recompute `READY` tasks.
+1. Process job arrivals and recompute `READY` tasks.
+2. Run the scheduler on the ready batch (placement into server queues).
+3. Execute queued tasks on every server (VM admission).
+4. Update pending counts, running tasks and finished jobs.
+5. Advance time: $t \leftarrow t + \Delta t$.
+6. Advance every VM over the elapsed tick (equal-share processor sharing, exact finish times).
+7. Collect metrics.
+8. Process network transfers (if `network_overhead_enabled=True`).
 
 Termination occurs when there is no remaining workload, no running task, no `READY` task, and no pending task.
 
@@ -80,7 +79,8 @@ $$
 
   Only when all three conditions hold is the task dispatched to VM $k$; otherwise, it remains queued in the server.
 
-* **CPU sharing & power:** Concurrent tasks on a VM share compute capacity either weighted by CPU demand or using an equal fair-share approach. Server power consumption follows: $P = P_{\text{static}} + \alpha u^{\beta}$
+* **CPU sharing:** Tasks hosted on the same VM share its compute capacity equally (egalitarian processor sharing); a task's CPU request only governs admission, not speed.
+* **Server power consumption follows:** $P = P_{\text{static}} + \alpha u^{\beta}$, where $u$ is the server CPU utilization, expressed as a percentage.
 
 ---
 
@@ -131,7 +131,7 @@ The following figures show the scheduling results obtained with independent task
 
 ## 2. Experimental Configuration
 
-All schedulers were evaluated using a workload of **850 tasks**, with exponentially distributed inter-arrival times.
+All schedulers were evaluated using a workload of **850 jobs**, with exponentially distributed inter-arrival times.
 
 | Number of Jobs | Tasks per Job | Mean Inter-Arrival Time |
 |---:|---:|---:|
@@ -219,10 +219,15 @@ The reward curves obtained during training are shown below:
 
 ## Caveats and Limitations
 
-The current implementation guarantees that generated tasks are feasible on any machine, at least in terms of CPU requirements. Furthermore, the experiments presented above were conducted using a **Round Robin** server allocation strategy, in which VMs are assigned cyclically rather than according to their current workload or resource availability. This may result in suboptimal resource allocation and scheduling decisions, potentially affecting overall system performance.
+The generator guarantees that every task fits on every VM (CPU and RAM). The experiments use round-robin **in-server VM selection** (the server's VM-dispatch policy, not the global scheduler), so results are conditional on that choice; other modes can change absolute results noticeably. Results use a single infrastructure seed.
 
 ## Running the Experiments
 
+First, install the required dependencies using:
+
+```bash
+pip install -r requirements.txt
+```
 To run the **interdependent task experiment**, simply execute the `main.py` file:
 
 ```bash
