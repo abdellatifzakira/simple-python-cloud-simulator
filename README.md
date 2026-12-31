@@ -73,11 +73,12 @@ r_i = -\frac{\sigma_{\text{after}} - \sigma_{\text{before}}}{\max(cpu_i / \overl
 
 Where:
 
-- \$`\(\sigma_{\text{before}}\)`$: Standard deviation of server loads before placing the task.
-- $`\(\sigma_{\text{after}}\)`$: Standard deviation after the placement.
+- $`\sigma_{\text{before}}`$: Standard deviation of server loads before placing the task.
+- $`\sigma_{\text{after}}`$: Standard deviation after the placement.
 - $`cpu_i`$: CPU requirement of the task.
-- $`\(\overline{C}\)`$: Mean CPU capacity across the servers.
-- $`\(\epsilon\)`$: Small positive value preventing division by zero.
+- $`\overline{C}`$: Mean CPU capacity across the servers.
+- $`\epsilon`$: Small positive value preventing division by zero.
+
 
 
 
