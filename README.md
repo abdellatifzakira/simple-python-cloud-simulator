@@ -34,7 +34,7 @@ The following figures show the scheduling results obtained with independent task
 
 ## 2. Experimental Configuration
 
-All schedulers were evaluated using a workload of **850 tasks**, with exponentially distributed inter-arrival times.
+All schedulers were evaluated using a workload of **850 jobs**, with exponentially distributed inter-arrival times.
 
 | Number of Jobs | Tasks per Job | Mean Inter-Arrival Time |
 |---:|---:|---:|
