@@ -31,7 +31,7 @@ class Vm:
         return (
             self.used_cpu + task.cpu <= self.cpu and
             self.used_ram + task.ram <= self.ram and
-            len(list(self.hosted_task.values())) + 1 <= self.max_concurrent_tasks
+            len(self.hosted_task) + 1 <= self.max_concurrent_tasks
         )
         
 
@@ -53,33 +53,75 @@ class Vm:
         return True
     
     
-    def time_step_tasks(self,_t, time_step) :
-        
-        if len(self.hosted_task.keys()) > 0 :
-            if len(self.hosted_task.keys()) >= self.max_concurrent_tasks_count :
-                self.max_concurrent_tasks_count = len(self.hosted_task.keys())
-                
-            actual_instruction_rate = time_step*self.compute_power
-            #all_cpu_demand = sum(task.cpu for task in self.hosted_task.keys())
-            #instruction_per_cpu = actual_instruction_rate/all_cpu_demand
-            actual_instruction_rate_per_task = actual_instruction_rate/len(self.hosted_task.keys())
-        
-        if not self.hosted_task :
+    def time_step_tasks(self, _t, time_step):
+        """
+        Advance every hosted task over the interval (_t - time_step, _t].
+
+        Execution model (unchanged in spirit, now exact inside a tick):
+        the VM delivers `compute_power` instructions/second, split equally
+        between the tasks it hosts (egalitarian processor sharing). `task.cpu`
+        is an admission reservation only; it does not change execution speed.
+
+        The previous implementation advanced all tasks by a fixed
+        `dt*compute_power/n` and detected completion only at tick boundaries,
+        which (a) always rounded finish times UP to the next tick and (b) wasted
+        the capacity left over in a task's last tick. Here the tick is processed
+        as a sequence of completion events, so a task alone on a VM finishes at
+        exactly instructions/compute_power regardless of `time_step`, and
+        `task.end_time` is the exact (sub-tick) finish time.
+        """
+        if not self.hosted_task:
             return
-        for _task in list(self.hosted_task.keys()):
-            #_computed = min(_task.remaining_instructions, instruction_per_cpu*_task.cpu)
-            
-            _computed = min(_task.remaining_instructions, actual_instruction_rate_per_task)
-            _task.remaining_instructions -= _computed
-        
-        for _task in list(self.hosted_task.keys()):
-            _task.advance_timer(_t, time_step)
+
+        n_hosted = len(self.hosted_task)
+        if n_hosted > self.max_concurrent_tasks_count:
+            self.max_concurrent_tasks_count = n_hosted
+
+        mu = self.compute_power
+        t_start = _t - time_step
+        elapsed = 0.0
+        tasks = list(self.hosted_task.keys())
+
+        # An epsilon of 1e-6 instructions (~1e-15 s) absorbs float round-off.
+        eps = 1e-6
+        while tasks and elapsed < time_step:
+            k = len(tasks)
+            r_min = min(t.remaining_instructions for t in tasks)
+            time_to_next = (r_min * k / mu) if r_min > eps else 0.0
+            left = time_step - elapsed
+
+            if time_to_next <= left + 1e-12:
+                # at least one task completes inside this tick
+                for t in tasks:
+                    t.remaining_instructions -= r_min
+                elapsed = min(time_step, elapsed + time_to_next)
+                finish_time = t_start + elapsed
+                survivors = []
+                for t in tasks:
+                    if t.remaining_instructions <= eps:
+                        t.remaining_instructions = 0.0
+                        t.completion_time += elapsed
+                        self.release_task(t, finish_time)
+                    else:
+                        survivors.append(t)
+                tasks = survivors
+            else:
+                # nobody completes before the end of the tick
+                share = left * mu / k
+                for t in tasks:
+                    t.remaining_instructions -= share
+                elapsed = time_step
+                break
+
+        # survivors ran for the whole tick
+        for t in tasks:
+            t.completion_time += time_step
 
     # ----------------------------
     # FINISH TASK
     # ----------------------------
     def release_task(self,task, t):
-        if task not in list(self.hosted_task.keys()):
+        if task not in self.hosted_task:
             return False
 
         self.used_cpu -= task.cpu

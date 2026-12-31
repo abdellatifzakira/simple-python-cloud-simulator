@@ -177,7 +177,7 @@ def _print_summary(summary):
 def generate_test_workload(seed):
     return generate_workload(
         seed=seed,
-        num_jobs=[100, 100, 100],
+        num_jobs=[500, 300, 50],
         mean_job_gap=[0.1, 0.05, 0.01],
         num_tasks_per_job=5,
         cpu_req_per_task=[12, 64],
@@ -221,7 +221,7 @@ server_farm = build_random_server_farms(
             4096.0,
             16384.0,
         ],
-        mode="EXECUTION_TIME",
+        mode="ROUNDROBIN",
         seed=infra_seed,
     )
 
@@ -240,14 +240,14 @@ results, summary = run_sensitivity(
                     epsilon_decay=0.995,
                     seed=schedulers_seed,
                     buffer_capacity=10_000,
-                    model_path = "models/No_DAG_DQN.pth",
+                    model_path = "models/DAG_DQN.pth",
                     resume_training=False),
                 SequentialDQNAgent(
                     epsilon=1.0,
                     epsilon_decay=0.995,
                     seed=schedulers_seed,
                     buffer_capacity=10_000,
-                    model_path = "models/No_DAG_SDQN.pth",
+                    model_path = "models/DAG_SDQN.pth",
                     resume_training=False),
                 LeastLoadedScheduler(mode='CPU'),
                 RoundRobinScheduler(),

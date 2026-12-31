@@ -71,18 +71,24 @@ class Task:
       for _child in self.children :
         _child.fail_and_cascade()
         
-  
+    
   def reset(self) :
-    self.server_farm_id = None
-    self.server = None
-    self.remaining_parents = len(self.parents)
-    self.status = 1 if len(self.parents) <= 0 else 3
-    if len(self.parents) > 0 :
-      self.arrival_time = None 
-    self.start_time = None
-    self.end_time = None
-    self.monitored = False
-    self.meet_sla = None
-    self.timer = None
-    self.vm = None
-    self.left_retry = 3
+      self.server_farm_id = None
+      self.server = None
+      self.remaining_parents = len(self.parents)
+      self.status = 1 if len(self.parents) <= 0 else 3
+      if len(self.parents) > 0 :
+        self.arrival_time = None 
+      self.start_time = None
+      self.end_time = None
+      self.monitored = False
+      self.meet_sla = None
+      self.timer = None
+      self.vm = None
+      self.left_retry = 3
+      # state the previous reset() forgot (a second run started from a finished task)
+      self.remaining_instructions = self.num_instructions
+      self.completion_time = 0
+      self.scheduled = False
+      self.data_requested = False
+      self.time_data_arrival = None

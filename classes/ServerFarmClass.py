@@ -108,137 +108,147 @@ class Server_Farm:
     
     @staticmethod
     def build_random_server_farms(
-                                cpu_range = [512, 2048],
-                                ram_range = [512, 4096],
-                                storage_range = [512, 16384],
-                                compute_power_range = [1e9, 5e9],
-                                max_vms_count = 3,
-                                alphas = [32, 128],
-                                betas = [2, 4],
-                                server_count = 3,
-                                power_price = 0.1,
-                                virtual_allocation = [0.85, 0.9],
-                                bandwidth = [1024*4, 4096*4],
-                                mode = 'ROUNDROBIN',
-                                seed = 123
-                                ):
-        
-        assert mode in ['ROUNDROBIN', 'LEAST_LOADED', 'EXECUTION_TIME', 'COLLABORATIVE'], \
-            "[BAD INPUT] : AVAILABLE MODES ROUNDROBIN | LEAST_LOADED | EXECUTION_TIME | COLLABORATIVE"
-        
-        assert server_count > 0, \
-            "Invalid simulation parameter : server count must be > 1"
-        
-        assert min(cpu_range) > 100 and min(ram_range) > 100, \
-            "Invalid simulation parameters: CPU and RAM minimum values must exceed 100."
-        
-        assert max_vms_count >= 2, \
-            "Invalid simulation parameters: vm count must be at least 2"
-        assert min(cpu_range)*max(virtual_allocation) / max_vms_count >= 64, \
-            f"Invalid simulation parameters: each VM may receive only {int(min(cpu_range) / max_vms_count)} CPU units. " \
-            "For reliable simulation results, ensure at least 64 CPU units per VM.\n" \
-            "Consider reducing max_vms_count or increasing the minimum CPU value in cpu_range."
-
-        assert min(ram_range)*max(virtual_allocation) / max_vms_count >= 128, \
-            f"Invalid simulation parameters: each VM may receive only {int(min(ram_range) / max_vms_count)} RAM units. " \
-            "For reliable simulation results, ensure at least 128 RAM units per VM.\n" \
-            "Consider reducing max_vms_count or increasing the minimum RAM value in ram_range."
-        
-        rng = random.Random(seed)
-        
-        c_cpu = [round(rng.uniform(min(cpu_range),max(cpu_range)),ndigits = 0) for _ in range(server_count)]
-        c_ram = [round(rng.uniform(min(ram_range),max(ram_range)),ndigits = 0) for _ in range(server_count)]
-        c_storage = [round(rng.uniform(min(storage_range),max(storage_range)),ndigits = 0) for _ in range(server_count)]
-        c_compute_power = [round(rng.uniform(min(compute_power_range), max(compute_power_range)),ndigits = 0) for _ in range(server_count)]
-        alpha = [round(rng.uniform(min(alphas), max(alphas)),ndigits = 2) for _ in range(server_count)]
-        beta = [round(rng.uniform(min(betas),max(betas)),ndigits = 2) for _ in range(server_count)]
-        #beta = [1 for _ in range(server_count)] # linear power consumption across all servers
-        server_list = []
-        for _ in range(server_count):
+                                    cpu_range = [512, 2048],
+                                    ram_range = [512, 4096],
+                                    storage_range = [512, 16384],
+                                    compute_power_range = [1e9, 5e9],
+                                    max_vms_count = 3,
+                                    alphas = [32, 128],
+                                    betas = [2, 4],
+                                    server_count = 3,
+                                    power_price = 0.1,
+                                    virtual_allocation = [0.85, 0.9],
+                                    bandwidth = [1024*4, 4096*4],
+                                    mode = 'ROUNDROBIN',
+                                    seed = 123
+                                    ):
             
-            virtual_quota = round(rng.uniform(min(virtual_allocation),max(virtual_allocation)),ndigits = 3)
-
-            server = Server(
-                id= _,
-                c_cpu=c_cpu[_],
-                c_ram=c_ram[_],
-                storage=c_storage[_],
-                compute_power=c_compute_power[_],
-                alpha=alpha[_],
-                beta=beta[_],
-                virtualization_level = virtual_quota,
-                mode = mode
+            assert mode in ['ROUNDROBIN', 'LEAST_LOADED', 'EXECUTION_TIME', 'COLLABORATIVE'], \
+                "[BAD INPUT] : AVAILABLE MODES ROUNDROBIN | LEAST_LOADED | EXECUTION_TIME | COLLABORATIVE"
+            
+            assert server_count > 0, \
+                "Invalid simulation parameter : server count must be > 1"
+            
+            assert min(cpu_range) > 100 and min(ram_range) > 100, \
+                "Invalid simulation parameters: CPU and RAM minimum values must exceed 100."
+            
+            assert max_vms_count >= 2, \
+                "Invalid simulation parameters: vm count must be at least 2"
+            assert min(cpu_range)*max(virtual_allocation) / max_vms_count >= 64, \
+                f"Invalid simulation parameters: each VM may receive only {int(min(cpu_range) / max_vms_count)} CPU units. " \
+                "For reliable simulation results, ensure at least 64 CPU units per VM.\n" \
+                "Consider reducing max_vms_count or increasing the minimum CPU value in cpu_range."
+    
+            assert min(ram_range)*max(virtual_allocation) / max_vms_count >= 128, \
+                f"Invalid simulation parameters: each VM may receive only {int(min(ram_range) / max_vms_count)} RAM units. " \
+                "For reliable simulation results, ensure at least 128 RAM units per VM.\n" \
+                "Consider reducing max_vms_count or increasing the minimum RAM value in ram_range."
+            
+            rng = random.Random(seed)
+            
+            c_cpu = [round(rng.uniform(min(cpu_range),max(cpu_range)),ndigits = 0) for _ in range(server_count)]
+            c_ram = [round(rng.uniform(min(ram_range),max(ram_range)),ndigits = 0) for _ in range(server_count)]
+            c_storage = [round(rng.uniform(min(storage_range),max(storage_range)),ndigits = 0) for _ in range(server_count)]
+            c_compute_power = [round(rng.uniform(min(compute_power_range), max(compute_power_range)),ndigits = 0) for _ in range(server_count)]
+            alpha = [round(rng.uniform(min(alphas), max(alphas)),ndigits = 2) for _ in range(server_count)]
+            beta = [round(rng.uniform(min(betas),max(betas)),ndigits = 2) for _ in range(server_count)]
+            #beta = [1 for _ in range(server_count)] # linear power consumption across all servers
+            server_list = []
+            for _ in range(server_count):
+                
+                virtual_quota = round(rng.uniform(min(virtual_allocation),max(virtual_allocation)),ndigits = 3)
+    
+                server = Server(
+                    id= _,
+                    c_cpu=c_cpu[_],
+                    c_ram=c_ram[_],
+                    storage=c_storage[_],
+                    compute_power=c_compute_power[_],
+                    alpha=alpha[_],
+                    beta=beta[_],
+                    virtualization_level = virtual_quota,
+                    mode = mode
+                )
+                
+    
+    
+                vm_count = rng.choice(range(2, max_vms_count + 1))
+    
+                vm_cpu = []
+                vm_ram = []
+                vm_compute = []
+    
+                remaining_cpu = c_cpu[_]*virtual_quota
+                remaining_ram = c_ram[_]*virtual_quota
+                remaining_compute = c_compute_power[_]*virtual_quota
+    
+                min_cpu = 64
+                min_ram = 128
+                min_compute = 25e6
+    
+                for i in range(vm_count):
+    
+                    remaining_vms = vm_count - i
+    
+                    if remaining_vms == 1:
+                        cpu = remaining_cpu
+                        ram = remaining_ram
+                        compute = remaining_compute
+    
+                    else:
+                        max_cpu = remaining_cpu - (remaining_vms - 1) * min_cpu
+                        max_ram = remaining_ram - (remaining_vms - 1) * min_ram
+                        max_compute = remaining_compute - (remaining_vms - 1) * min_compute
+                        
+                        cpu = round(rng.uniform(min_cpu, max_cpu))
+                        ram = round(rng.uniform(min_ram, max_ram))
+                        compute = round(rng.uniform(min_compute, max_compute))
+                    vm_cpu.append(cpu)
+                    vm_ram.append(ram)
+                    vm_compute.append(compute)
+    
+                    remaining_cpu -= cpu
+                    remaining_ram -= ram
+                    remaining_compute -= compute
+    
+                # The sequential splitting above gives the earliest VMs systematically
+                # larger shares (stick-breaking order bias). Shuffle the VMs (cpu, ram,
+                # compute stay together) with a DEDICATED generator so that, for a given
+                # seed, the farm contains exactly the same VMs as before and the main
+                # `rng` stream is untouched; only the VM numbering no longer encodes size.
+                vm_order = list(range(vm_count))
+                random.Random(f"{seed}-vm-order-{_}").shuffle(vm_order)
+                vm_cpu = [vm_cpu[i] for i in vm_order]
+                vm_ram = [vm_ram[i] for i in vm_order]
+                vm_compute = [vm_compute[i] for i in vm_order]
+    
+                server.spawn_vm_group(
+                    cpu=vm_cpu,
+                    ram=vm_ram,
+                    compute=vm_compute
+                )
+                
+    
+                server_list.append(server)
+            
+            
+            bandwidths = {}
+            for i in range(len(server_list)):
+                for j in range(i+1, len(server_list)):
+                        weight = rng.randint(int(min(bandwidth)), int(max(bandwidth)))
+                        bandwidths[(i, j)] = weight
+            
+            
+            farm = Server_Farm(
+                servers = server_list,
+                power_price = power_price,
+                num_servers = server_count
             )
             
-
-
-            vm_count = rng.choice(range(2, max_vms_count + 1))
-
-            vm_cpu = []
-            vm_ram = []
-            vm_compute = []
-
-            remaining_cpu = c_cpu[_]*virtual_quota
-            remaining_ram = c_ram[_]*virtual_quota
-            remaining_compute = c_compute_power[_]*virtual_quota
-
-            min_cpu = 64
-            min_ram = 128
-            min_compute = 25e6
-
-            for i in range(vm_count):
-
-                remaining_vms = vm_count - i
-
-                if remaining_vms == 1:
-                    cpu = remaining_cpu
-                    ram = remaining_ram
-                    compute = remaining_compute
-
-                else:
-                    max_cpu = remaining_cpu - (remaining_vms - 1) * min_cpu
-                    max_ram = remaining_ram - (remaining_vms - 1) * min_ram
-                    max_compute = remaining_compute - (remaining_vms - 1) * min_compute
-                    
-                    cpu = round(rng.uniform(min_cpu, max_cpu))
-                    ram = round(rng.uniform(min_ram, max_ram))
-                    compute = round(rng.uniform(min_compute, max_compute))
-                vm_cpu.append(cpu)
-                vm_ram.append(ram)
-                vm_compute.append(compute)
-
-                remaining_cpu -= cpu
-                remaining_ram -= ram
-                remaining_compute -= compute
-
-
-            server.spawn_vm_group(
-                cpu=vm_cpu,
-                ram=vm_ram,
-                compute=vm_compute
-            )
+            farm.bandwidths = bandwidths
             
-
-            server_list.append(server)
-        
-        
-        bandwidths = {}
-        for i in range(len(server_list)):
-            for j in range(i+1, len(server_list)):
-                    weight = rng.randint(int(min(bandwidth)), int(max(bandwidth)))
-                    bandwidths[(i, j)] = weight
-        
-        
-        farm = Server_Farm(
-            servers = server_list,
-            power_price = power_price,
-            num_servers = server_count
-        )
-        
-        farm.bandwidths = bandwidths
-        
-        farm.graph = farm.build_graph(bandwidths = bandwidths)
-        return farm
+            farm.graph = farm.build_graph(bandwidths = bandwidths)
+            return farm
     
     ##################################
     def set_power_model(self, model):

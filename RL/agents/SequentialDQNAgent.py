@@ -141,10 +141,22 @@ class SequentialDecisionNetwork(nn.Module):
         tasks_context,
         tasks_raw,
         actions=None,
+        max_steps=None,
     ):
+        """
+        max_steps: number of task slots to unroll. Slots are filled front to back
+        (real tasks first, zero padding after), and slot t only depends on slots
+        < t, so unrolling just the slots that hold real tasks gives exactly the
+        same values for them. Q-values/actions of the skipped padded slots are
+        returned as zeros (they are always masked by the callers).
+        """
         batch = servers_encoding.size(0)
         device = servers_encoding.device
-
+        steps = (
+            self.num_tasks
+            if max_steps is None
+            else max(1, min(int(max_steps), self.num_tasks))
+        )
         h = torch.tanh(
             self.hidden_init(
                 torch.cat(
@@ -168,7 +180,7 @@ class SequentialDecisionNetwork(nn.Module):
         all_q_values = []
         chosen_actions = []
 
-        for t in range(self.num_tasks):
+        for t in range(steps):
             start = t * self.task_token_dim
             end = start + self.task_token_dim
 
@@ -244,7 +256,10 @@ class SequentialDecisionNetwork(nn.Module):
             chosen_actions,
             dim=1,
         )
-
+        if steps < self.num_tasks:
+            pad = self.num_tasks - steps
+            q_values = F.pad(q_values, (0, 0, 0, pad))
+            actions_used = F.pad(actions_used, (0, pad))
         return q_values, actions_used
 
 
@@ -266,6 +281,7 @@ class DQNNetwork(nn.Module):
         servers_state,
         tasks_state,
         actions=None,
+        max_steps=None,
     ):
         servers_encoding = self.servers_network(
             servers_state
@@ -280,6 +296,7 @@ class DQNNetwork(nn.Module):
             tasks_encoding,
             tasks_state,
             actions=actions,
+            max_steps=max_steps,
         )
 
 
@@ -497,175 +514,97 @@ class SequentialDQNAgent(Agent):
         self.built = True
 
     def process(self, state):
-        raw_server_features = []
+        """
+        State encoding (same layout and size as before, so saved networks still load):
 
-        server_ids = list(
-            state["C_CPU"].keys()
-        )
+            4 features per server  +  3 per task slot (padded to batch_size)
 
+        Server features describe how the servers compare to each other in REAL load
+        units (deviation from the server mean, not divided by a per-feature standard
+        deviation: standardising each feature separately made one queued task weigh
+        as much as a 30% CPU gap and erased the absolute size of load differences):
+
+            0  committed load  (running + already queued CPU) / virtual capacity
+            1  running CPU / virtual capacity
+            2  queued CPU / virtual capacity
+            3  expected compute rate for one more task, relative to the server mean
+
+        Committed load is the one that matters for balancing: a task waiting in a
+        queue is load the server will carry, even though it is not running yet.
+        Only the last CPU sample is read (the history is not converted to an array).
+        """
+        server_ids = list(state["C_CPU"].keys())
+        committed = state.get("COMMITTED_LOAD")
+
+        rows = []
+        capacities = []
         for server_id in server_ids:
-            cpu_capacity = max(
-                float(state["C_CPU"][server_id]),
-                1e-6,
+            cpu_capacity = max(float(state["C_CPU"][server_id]), 1e-6)
+            capacities.append(cpu_capacity)
+            history = state["CPU"][server_id]
+            running = float(history[-1]) if len(history) else 0.0
+            queued = float(state["QUEUE"][server_id]) / cpu_capacity
+            load = (
+                float(committed[server_id])
+                if committed is not None
+                else running + queued
+            )
+            rows.append(
+                [load, running, queued, float(state["EFFECTIVE_COMPUTE"][server_id])]
             )
 
-            cpu_history = np.asarray(
-                state["CPU"][server_id],
-                dtype=np.float32,
-            )
-
-            if cpu_history.size == 0:
-                current_cpu = 0.0
-                max_cpu = 0.0
-                mean_cpu = 0.0
-            else:
-                current_cpu = float(
-                    cpu_history[-1]
-                )
-                max_cpu = float(
-                    np.max(cpu_history)
-                )
-                mean_cpu = float(
-                    np.mean(cpu_history)
-                )
-
-            available_cpu = (
-                float(
-                    state["MAX_AVAILABLE_CPU"][
-                        server_id
-                    ]
-                )
-                / cpu_capacity
-            )
-
-            queue_pressure = (
-                float(
-                    state["QUEUE"][server_id]
-                )
-                / cpu_capacity
-            )
-
-            effective_compute = float(
-                state["EFFECTIVE_COMPUTE"][
-                    server_id
-                ]
-            )
-
-            raw_server_features.append(
-                [
-                    current_cpu,
-                    available_cpu,
-                    queue_pressure,
-                    #max_cpu,
-                    #mean_cpu,
-                    effective_compute,
-                ]
-            )
-
-        raw_server_features = np.asarray(
-            raw_server_features,
-            dtype=np.float32,
+        raw_server_features = np.asarray(rows, dtype=np.float32)
+        raw_server_features[:, :3] -= raw_server_features[:, :3].mean(
+            axis=0, keepdims=True
         )
-
-        if len(raw_server_features) > 1:
-            mean = raw_server_features.mean(
-                axis=0,
-                keepdims=True,
-            )
-            std = raw_server_features.std(
-                axis=0,
-                keepdims=True,
-            )
-
-            normalized = (
-                raw_server_features - mean
-            ) / (std + 1e-6)
+        raw_server_features[:, :3] *= 3.0
+        mean_compute = float(raw_server_features[:, 3].mean())
+        if mean_compute > 0:
+            raw_server_features[:, 3] = raw_server_features[:, 3] / mean_compute - 1.0
         else:
-            normalized = raw_server_features
+            raw_server_features[:, 3] = 0.0
 
         compressed_state = []
+        for row in raw_server_features:
+            compressed_state.extend(row.tolist())
 
-        for row in normalized:
-            compressed_state.extend(
-                row.tolist()
-            )
-
-        task_keys = list(
-            state["TASKS"].keys()
-        )
-
+        task_keys = list(state["TASKS"].keys())
         num_real_tasks = len(task_keys)
 
         if num_real_tasks > self.batch_size:
             if not self._warned_overflow:
                 warnings.warn(
-                    f"{num_real_tasks} ready tasks exceed "
-                    f"batch_size={self.batch_size}; "
-                    f"truncating the task batch."
+                    f"{num_real_tasks} ready tasks exceed batch_size={self.batch_size}; truncating."
                 )
                 self._warned_overflow = True
-
-            task_keys = task_keys[
-                : self.batch_size
-            ]
-
+            task_keys = task_keys[: self.batch_size]
             num_real_tasks = self.batch_size
 
-        if num_real_tasks > 0:
-            task_values = []
-
-            for task_id in task_keys:
-                task = state["TASKS"][task_id]
-
-                task_values.append(
-                    [
-                        float(task["R_CPU"]),
-                        float(task["INSTRUCTIONS"]),
-                        1.0,
-                    ]
-                )
-
-            raw_tasks = np.asarray(
-                task_values,
-                dtype=np.float32,
-            )
-
-            if num_real_tasks > 1:
-                mean = raw_tasks[:, :2].mean(
-                    axis=0,
-                    keepdims=True,
-                )
-
-                std = raw_tasks[:, :2].std(
-                    axis=0,
-                    keepdims=True,
-                )
-
-                raw_tasks[:, :2] = (
-                    raw_tasks[:, :2] - mean
-                ) / (std + 1e-6)
-
-            for row in raw_tasks:
-                compressed_state.extend(
-                    row.tolist()
-                )
-
-        for _ in range(
-            self.batch_size - num_real_tasks
-        ):
+        # Task tokens use fixed scales (not batch statistics), so a task looks the
+        # same whether it arrives alone or in a batch of 25:
+        #   cpu request relative to a server's capacity, instructions, presence flag
+        mean_capacity = float(np.mean(capacities)) if capacities else 1.0
+        for task_id in task_keys:
+            task = state["TASKS"][task_id]
             compressed_state.extend(
-                [0.0, 0.0, 0.0]
+                [
+                    float(task["R_CPU"]) / mean_capacity * 10.0,
+                    float(task["INSTRUCTIONS"]) * 20.0,
+                    1.0,
+                ]
             )
+
+        for _ in range(self.batch_size - num_real_tasks):
+            compressed_state.extend([0.0, 0.0, 0.0])
 
         return (
-            np.asarray(
-                compressed_state,
-                dtype=np.float32,
-            ),
+            np.asarray(compressed_state, dtype=np.float32),
             num_real_tasks,
         )
 
     def observe(self, state):
+        if state is getattr(self, "_encoded_state", None):
+            return  # update() already encoded this very state
         self.state, self.active_tasks = (
             self.process(state)
         )
@@ -717,6 +656,7 @@ class SequentialDQNAgent(Agent):
                 _, action_tensor = self.network(
                     server_tensor,
                     task_tensor,
+                    max_steps=n,
                 )
 
             if was_training:
@@ -837,6 +777,7 @@ class SequentialDQNAgent(Agent):
 
         self.state = next_state_arr
         self.active_tasks = next_active
+        self._encoded_state = next_state
 
     def replay(self, batch_size):
         if len(self.buffer) < batch_size:
@@ -883,10 +824,13 @@ class SequentialDQNAgent(Agent):
             :, self.servers_state_size :
         ]
 
+        steps_now = int(mask.sum(dim=1).max().item())
+        steps_next = int(next_active.max().item())
         current_q_values, _ = self.network(
             servers_states,
             tasks_states,
             actions=safe_actions,
+            max_steps=max(steps_now, 1),
         )
 
         current_q = current_q_values.gather(
@@ -898,6 +842,7 @@ class SequentialDQNAgent(Agent):
             _, next_actions = self.network(
                 next_servers_states,
                 next_tasks_states,
+                max_steps=max(steps_next, 1),
             )
 
             next_target_q_values, _ = (
@@ -905,6 +850,7 @@ class SequentialDQNAgent(Agent):
                     next_servers_states,
                     next_tasks_states,
                     actions=next_actions,
+                    max_steps=max(steps_next, 1),
                 )
             )
 
@@ -922,15 +868,19 @@ class SequentialDQNAgent(Agent):
                 < next_active.unsqueeze(1)
             ).float()
 
-            bootstrap_mask = (
-                1.0 - dones.unsqueeze(1)
-            ) * next_mask
-
+            # Value of the NEXT decision point: the mean best Q of the tasks that
+            # will be decided there. Slot i of this transition and slot i of the
+            # next state are unrelated tasks, so the old slot-by-slot bootstrap
+            # paired each reward with the value of a different task.
+            next_value = (
+                (next_q * next_mask).sum(dim=1)
+                / next_mask.sum(dim=1).clamp(min=1.0)
+            )
             target_q = (
                 rewards
                 + self.gamma
-                * next_q
-                * bootstrap_mask
+                * (1.0 - dones).unsqueeze(1)
+                * next_value.unsqueeze(1)
             )
 
         valid_count = mask.sum().clamp(

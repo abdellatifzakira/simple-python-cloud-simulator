@@ -184,13 +184,21 @@ class Experiment:
                     env.reset(
                         episode=episode
                     )
-
                     done = False
+                    # state already built for the next decision (see below)
+                    cached_state = None
 
                     while not done:
                         if env.is_scheduling_time():
-                            state = env.get_state()
-
+                            # next_state of the previous decision is exactly the state
+                            # of this one (nothing moved in between): reuse it instead
+                            # of rebuilding it, and let the agent skip re-encoding it
+                            state = (
+                                cached_state
+                                if cached_state is not None
+                                else env.get_state()
+                            )
+                            cached_state = None
                             scheduler.observe(
                                 state
                             )
@@ -218,6 +226,7 @@ class Experiment:
                                     action
                                 )
                             )
+                            cached_state = next_state
 
                             if (
                                 scheduler.trainable
