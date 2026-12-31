@@ -220,3 +220,13 @@ The reward curves obtained during training are shown below:
 ## Caveats and Limitations
 
 The current implementation guarantees that generated tasks are feasible on any machine, at least in terms of CPU requirements. Furthermore, the experiments presented above were conducted using a **Round Robin** server allocation strategy, in which VMs are assigned cyclically rather than according to their current workload or resource availability. This may result in suboptimal resource allocation and scheduling decisions, potentially affecting overall system performance.
+
+## Running the Experiments
+
+To run the **interdependent task experiment**, simply execute the `main.py` file:
+
+```bash
+python .\main.py
+```
+
+To run the **independent task experiment**, set `edge_probability` to `0.0` in `job_test`, then execute `main.py` again using the same command.
