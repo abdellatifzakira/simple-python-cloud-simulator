@@ -64,23 +64,11 @@ $$
 
 ### Feasibility & Execution Constraints
 
-* **Server execution check:**
+* **Server execution check:** $R_{\text{CPU}}^i \le \max_{k \in VM_j} C_{\text{CPU}}^k, \quad R_{\text{RAM}}^i \le \max_{k \in VM_j} C_{\text{RAM}}^k$
 
-  $$
-  R_{\text{CPU}}^i \le \max_{k \in VM_j} C_{\text{CPU}}^k, \quad R_{\text{RAM}}^i \le \max_{k \in VM_j} C_{\text{RAM}}^k
-  $$
+* **Server reception check:** $R_{\text{SIZE}}^i \le C_{\text{storage}}^{j,\text{avail}}$
 
-* **Server reception check:**
-
-  $$
-  R_{\text{SIZE}}^i \le C_{\text{storage}}^{j,\text{avail}}
-  $$
-
-* **Data availability (with floating-point tolerance $\epsilon$):**
-
-  $$
-  \sum_{p \in P_i} Rq_p^i + \epsilon \le Sd_s^i + Rd_s^i
-  $$
+* **Data availability (with floating-point tolerance $\epsilon$):** $\sum_{p \in P_i} Rq_p^i + \epsilon \le Sd_s^i + Rd_s^i$
 
   In other words, the total data required by task $i$ from its parent tasks is at most the sum of the data for task $i$ already saved on server $s$ and the data for task $i$ received by server $s$, within a small floating-point tolerance. (Local parent-child placement skips inter-server data transfer.)
 
@@ -92,11 +80,7 @@ $$
 
   Only when all three conditions hold is the task dispatched to VM $k$; otherwise, it remains queued in the server.
 
-* **CPU sharing & power:** Concurrent tasks on a VM share compute capacity either weighted by CPU demand or using an equal fair-share approach. Server power consumption follows:
-
-  $$
-  P = P_{\text{static}} + \alpha u^{\beta}
-  $$
+* **CPU sharing & power:** Concurrent tasks on a VM share compute capacity either weighted by CPU demand or using an equal fair-share approach. Server power consumption follows: $P = P_{\text{static}} + \alpha u^{\beta}$
 
 ---
 
